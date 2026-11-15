@@ -36,6 +36,8 @@ type Config struct {
 	FFprobe    string `json:"ffprobe"`
 	Slots      []Slot `json:"slots"`
 	QueueLimit int    `json:"queueLimit"`
+	// WorkerEnvironment is set by an owning service for its local child workers.
+	WorkerEnvironment []string `json:"-"`
 }
 type Pin struct {
 	Path   string `json:"path"`
@@ -269,6 +271,9 @@ func (m *Manager) Start(s Start) (View, error) {
 	for _, a := range c.Audio {
 		files = append(files, a.File)
 	}
+	if c.VideoOverlay != nil {
+		files = append(files, c.VideoOverlay.File, c.VideoOverlay.Mask)
+	}
 	for _, file := range files {
 		if _, err := within(m.config.Root, file, false); err != nil {
 			return View{}, err
@@ -464,6 +469,10 @@ func (m *Manager) process(ctx context.Context, r *room, slot Slot) (err error) {
 		for i := range cfg.Audio {
 			cfg.Audio[i].File = remap(cfg.Audio[i].File)
 		}
+		if cfg.VideoOverlay != nil {
+			cfg.VideoOverlay.File = remap(cfg.VideoOverlay.File)
+			cfg.VideoOverlay.Mask = remap(cfg.VideoOverlay.Mask)
+		}
 		command = "docker"
 		args = []string{"--host", "unix:///var/run/docker.sock", "run", "--rm", "-i", "--cidfile", filepath.Join(dir, fmt.Sprintf("container-%d.cid", attempt)), "--label", "spine-mcp-owner=" + m.ownerLabel(), "--label", "spine-mcp-room=" + r.Spec.ID, "--gpus", "device=" + slot.DockerGPU, "-e", "NVIDIA_DRIVER_CAPABILITIES=graphics,video,compute,utility", "-v", m.config.Root + ":/work", slot.DockerImage, "-config", remap(configPath), "-report", remap(report), "-control-stdin", "-stop-on-control-eof"}
 		if strings.HasPrefix(strings.ToLower(output), "srt://") {
@@ -480,6 +489,9 @@ func (m *Manager) process(ctx context.Context, r *room, slot Slot) (err error) {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, command, args...)
+	if slot.DockerGPU == "" && len(m.config.WorkerEnvironment) > 0 {
+		cmd.Env = append(cmd.Environ(), m.config.WorkerEnvironment...)
+	}
 	hideProcess(cmd)
 	cmd.WaitDelay = 3 * time.Second
 	input, err := cmd.StdinPipe()
@@ -557,6 +569,34 @@ func (m *Manager) Get(id string) (View, error) {
 	}
 	return r.View, nil
 }
+
+// Forget releases terminal state owned by the caller's room after archival.
+func (m *Manager) Forget(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.all[id]
+	if r == nil {
+		return nil
+	}
+	if !identifier.MatchString(id) || active(r.View.State) || r.View.State == "cleanup_failed" {
+		return errors.New("room worker has not finished cleanup")
+	}
+	base, err := filepath.EvalSymlinks(m.config.Directory)
+	if err != nil || !filepath.IsAbs(base) {
+		return errors.New("invalid managed worker directory")
+	}
+	dir := filepath.Join(base, id)
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil || resolved != dir {
+		return errors.New("managed worker directory moved or linked")
+	}
+	if err = os.RemoveAll(dir); err != nil {
+		return err
+	}
+	delete(m.all, id)
+	return nil
+}
+
 func (m *Manager) List() []View {
 	m.mu.Lock()
 	defer m.mu.Unlock()

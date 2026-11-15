@@ -41,6 +41,7 @@ type Config struct {
 	QueueFrames   int           `json:"queueFrames,omitempty"`
 	PixelFormat   string        `json:"pixelFormat,omitempty"`
 	Verification  string        `json:"verification,omitempty"`
+	VideoOverlay  *VideoOverlay `json:"videoOverlay,omitempty"`
 }
 
 func DefaultConfig() Config {
@@ -65,6 +66,9 @@ func LoadConfig(filename string) (Config, error) {
 	fields := []*string{&c.Skeleton, &c.Atlas, &c.Shaders}
 	for i := range c.Audio {
 		fields = append(fields, &c.Audio[i].File)
+	}
+	if c.VideoOverlay != nil {
+		fields = append(fields, &c.VideoOverlay.File, &c.VideoOverlay.Mask)
 	}
 	for _, field := range fields {
 		if *field != "" && !filepath.IsAbs(*field) {
@@ -94,6 +98,11 @@ func (c Config) Validate() error {
 	}
 	for _, track := range c.Audio {
 		if err := track.Validate(); err != nil {
+			return err
+		}
+	}
+	if c.VideoOverlay != nil {
+		if err := c.VideoOverlay.validate(c); err != nil {
 			return err
 		}
 	}

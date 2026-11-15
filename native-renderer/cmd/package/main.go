@@ -47,6 +47,10 @@ func main() {
 		name := filepath.Join("examples", example)
 		files[filepath.ToSlash(name)] = name
 	}
+	for _, example := range []string{"README.md", "session.json", "skeleton.json", "tile.atlas", "tile.png"} {
+		name := filepath.Join("examples", "minimal", example)
+		files[filepath.ToSlash(name)] = name
+	}
 	for _, tool := range []string{"spine-roomd", "spine-soak", "spine-physics"} {
 		if runtime.GOOS == "windows" {
 			tool += ".exe"

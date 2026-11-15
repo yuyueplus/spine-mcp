@@ -1,0 +1,9 @@
+{
+  "skeleton": {"spine": "4.3.23", "width": 80, "height": 80},
+  "bones": [{"name": "root"}],
+  "slots": [{"name": "tile", "bone": "root", "attachment": "tile"}],
+  "skins": [{"name": "default", "attachments": {"tile": {"tile": {"width": 80, "height": 80}}}}],
+  "animations": {
+    "sway": {"bones": {"root": {"rotate": [{"value": -30}, {"time": 0.5, "value": 30}, {"time": 1, "value": -30}]}}}
+  }
+}

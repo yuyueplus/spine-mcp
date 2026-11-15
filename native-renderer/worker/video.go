@@ -89,6 +89,21 @@ func EncoderArgs(c Config, output string, overwrite bool) ([]string, error) {
 		a = append(a, "-colorspace", "bt709", "-color_range", "tv")
 	}
 	a = append(a, "-i", "pipe:0")
+	var filters, audioArgs []string
+	videoMap, audioInput := "0:v:0", 1
+	if v := c.VideoOverlay; v != nil {
+		if err := v.validate(c); err != nil {
+			return nil, err
+		}
+		a = append(a, "-threads", "2", "-i", v.File, "-threads", "2", "-i", v.Mask)
+		fps := strconv.FormatFloat(c.FPS, 'f', -1, 64)
+		filters = append(filters,
+			fmt.Sprintf("[1:v:0]crop=%d:%d:%d:%d,settb=expr=1/(%s),setpts=N,format=rgb24[fgcolour]", v.CropWidth, v.CropHeight, v.CropX, v.CropY, fps),
+			fmt.Sprintf("[2:v:0]settb=expr=1/(%s),setpts=N,format=gray[fgmask]", fps),
+			fmt.Sprintf("[fgcolour][fgmask]alphamerge,scale=%d:%d:flags=lanczos,setsar=1[foreground]", v.Width, v.Height),
+			fmt.Sprintf("[0:v:0][foreground]overlay=x=%d:y=%d:shortest=1:eof_action=endall:format=auto[vout]", v.X, v.Y))
+		videoMap, audioInput = "[vout]", 3
+	}
 	for _, track := range c.Audio {
 		if err := track.Validate(); err != nil {
 			return nil, err
@@ -101,19 +116,24 @@ func EncoderArgs(c Config, output string, overwrite bool) ([]string, error) {
 	if len(c.Audio) == 0 {
 		a = append(a, "-an")
 	} else {
-		var filters, inputs []string
+		var inputs []string
 		for i, track := range c.Audio {
 			gain := 1.0
 			if track.Gain != nil {
 				gain = *track.Gain
 			}
 			label := fmt.Sprintf("a%d", i)
-			filters = append(filters, fmt.Sprintf("[%d:a:0]aresample=48000:async=1:first_pts=0,volume=%s,adelay=%d:all=1,apad[%s]", i+1, strconv.FormatFloat(gain, 'f', -1, 64), track.OffsetMS, label))
+			filters = append(filters, fmt.Sprintf("[%d:a:0]aresample=48000:async=1:first_pts=0,volume=%s,adelay=%d:all=1,apad[%s]", i+audioInput, strconv.FormatFloat(gain, 'f', -1, 64), track.OffsetMS, label))
 			inputs = append(inputs, "["+label+"]")
 		}
 		filters = append(filters, strings.Join(inputs, "")+fmt.Sprintf("amix=inputs=%d:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95:latency=1[aout]", len(c.Audio)))
-		a = append(a, "-filter_complex_threads", "1", "-filter_complex", strings.Join(filters, ";"), "-map", "0:v:0", "-map", "[aout]", "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", "-shortest")
+		audioArgs = []string{"-map", "[aout]", "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", "-shortest"}
 	}
+	if len(filters) > 0 {
+		a = append(a, "-filter_complex_threads", "1", "-filter_complex", strings.Join(filters, ";"))
+	}
+	a = append(a, "-map", videoMap)
+	a = append(a, audioArgs...)
 	a = append(a, c.Encoder.Args()...)
 	a = append(a, "-pix_fmt", "yuv420p", "-bf", "0", "-g", strconv.Itoa(int(c.FPS*2+.5)))
 	if c.Format() == "nv12" {
@@ -168,6 +188,13 @@ func newVideoSink(ctx context.Context, c Config, o Options) (*videoSink, error) 
 	for _, track := range c.Audio {
 		if st, err := os.Stat(track.File); err != nil || !st.Mode().IsRegular() {
 			return nil, errors.New("audio input is not a readable regular local file")
+		}
+	}
+	if c.VideoOverlay != nil {
+		for _, file := range []string{c.VideoOverlay.File, c.VideoOverlay.Mask} {
+			if st, err := os.Stat(file); err != nil || !st.Mode().IsRegular() {
+				return nil, errors.New("foreground input is not a readable regular local file")
+			}
 		}
 	}
 	s := &videoSink{output: o.Output, network: isNetwork(o.Output), ctx: ctx}

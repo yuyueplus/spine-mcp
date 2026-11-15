@@ -1,0 +1,7 @@
+tile.png
+size:32,32
+filter:Linear,Linear
+repeat:none
+pma:false
+tile
+bounds:0,0,32,32

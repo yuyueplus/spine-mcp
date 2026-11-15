@@ -1,8 +1,10 @@
 package trackphysics
 
 /*
+#cgo CFLAGS: -std=c17 -DBOX2D_DISABLE_SIMD -I${SRCDIR}/box2d/include -I${SRCDIR}/box2d/src
+#cgo LDFLAGS: -lm
 #include <stdlib.h>
-#include "track.h"
+#include "scene.h"
 */
 import "C"
 
@@ -10,8 +12,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sync"
 	"unsafe"
 )
+
+var bakeMutex sync.Mutex
 
 type Point struct {
 	X float64 `json:"x"`
@@ -138,7 +143,7 @@ func BakeScene(s Scene) (SceneResult, error) {
 		}
 	}
 	frames := int(math.Ceil(s.Duration*float64(s.FPS))) + 1
-	memory := C.malloc(C.size_t(frames*len(bodies)) * C.size_t(C.sizeof_TrackSample))
+	memory := C.malloc(C.size_t(frames*len(bodies)) * C.size_t(C.sizeof_PhysicsSample))
 	if memory == nil {
 		return result, errors.New("simulation allocation failed")
 	}
@@ -147,10 +152,10 @@ func BakeScene(s Scene) (SceneResult, error) {
 	if len(segments) > 0 {
 		rails = &segments[0]
 	}
-	if C.physics_bake(&bodies[0], C.int(len(bodies)), rails, C.int(len(segments)), C.float(s.Gravity.X), C.float(s.Gravity.Y), C.float(s.UnitsPerMeter), C.int(s.FPS), C.int(s.StepHz), C.int(s.Substeps), C.int(frames), (*C.TrackSample)(memory)) != 0 {
+	if C.physics_bake(&bodies[0], C.int(len(bodies)), rails, C.int(len(segments)), C.float(s.Gravity.X), C.float(s.Gravity.Y), C.float(s.UnitsPerMeter), C.int(s.FPS), C.int(s.StepHz), C.int(s.Substeps), C.int(frames), (*C.PhysicsSample)(memory)) != 0 {
 		return result, errors.New("simulation failed")
 	}
-	raw := unsafe.Slice((*C.TrackSample)(memory), frames*len(bodies))
+	raw := unsafe.Slice((*C.PhysicsSample)(memory), frames*len(bodies))
 	result.Engine = "official Box2D"
 	result.Version = "3.1.1"
 	for f := 0; f < frames; f++ {
